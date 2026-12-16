@@ -8,6 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import api as api_module
+import pipeline as pipeline_module
 
 
 class FakeSegment:
@@ -27,7 +28,7 @@ class FakeWhisperModel:
 
 @pytest.fixture
 def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
-    monkeypatch.setattr(api_module, "WhisperModel", FakeWhisperModel)
+    monkeypatch.setattr(pipeline_module, "WhisperModel", FakeWhisperModel)
     fake_pipe = api_module.AudioTranscriptionPipeline()
     monkeypatch.setattr(fake_pipe, "normalize_to_wav", lambda src, dst: dst.write_bytes(b"RIFFwav"))
     monkeypatch.setattr(fake_pipe, "get_duration_seconds", lambda wav_path: 3.5)

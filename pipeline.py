@@ -128,16 +128,36 @@ class AudioTranscriptionPipeline:
                 if not detected_language and getattr(info, "language", None):
                     detected_language = info.language
 
+                raw_segments = list(raw_segments)
+                overlap_duration = max(0.0, self.chunk_sec - step)
+                overlap_duplicates: set[str] = set()
+                if idx > 0 and overlap_duration:
+                    prior_texts = {segment["text"].casefold() for segment in segments}
+                    overlap_duplicates = {
+                        seg.text.strip().casefold()
+                        for seg in raw_segments
+                        if seg.text.strip()
+                        and seg.start < overlap_duration
+                        and seg.text.strip().casefold() in prior_texts
+                    }
+
+                last_chunk_text: str | None = None
                 for seg in raw_segments:
                     text = seg.text.strip()
                     if not text:
+                        continue
+
+                    normalized_text = text.casefold()
+                    if normalized_text in overlap_duplicates:
+                        continue
+                    if normalized_text == last_chunk_text:
                         continue
 
                     start = round(offset + seg.start, 2)
                     end = round(offset + seg.end, 2)
 
                     if segments and start < segments[-1]["end"]:
-                        if text.lower() == segments[-1]["text"].lower():
+                        if normalized_text == segments[-1]["text"].casefold():
                             continue
                         start = segments[-1]["end"]
 
@@ -151,6 +171,7 @@ class AudioTranscriptionPipeline:
                             )
                         )
                     )
+                    last_chunk_text = normalized_text
 
             return {
                 "file_name": src.name,
