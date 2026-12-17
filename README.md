@@ -208,7 +208,7 @@ The CLI (`cli.py`) prints formatted JSON to `stdout` so output can be piped into
 # 1. Run mock transcription (no audio file or model download required)
 python cli.py --mock
 
-# 2. Transcribe a local audio or video file with default settings
+# 2. Transcribe a local audio file or video file with default settings
 python cli.py path/to/recording.mp3
 
 # 3. Specify model size, compute settings, and language hint
