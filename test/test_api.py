@@ -78,3 +78,93 @@ def test_reject_unsupported_format(client: TestClient) -> None:
         files={"file": ("doc.pdf", b"%PDF-1.4", "application/pdf")},
     )
     assert res.status_code == 400
+
+
+def test_reject_empty_upload(client: TestClient) -> None:
+    res = client.post(
+        "/v1/transcriptions",
+        files={"file": ("empty.wav", b"", "audio/wav")},
+    )
+
+    assert res.status_code == 400
+    assert res.json()["detail"] == "Uploaded file is empty"
+
+
+def test_unknown_job_status_and_result_return_404(client: TestClient) -> None:
+    status_res = client.get("/v1/transcriptions/does-not-exist")
+    result_res = client.get("/v1/transcriptions/does-not-exist/result")
+
+    assert status_res.status_code == 404
+    assert status_res.json()["detail"] == "Job not found"
+    assert result_res.status_code == 404
+    assert result_res.json()["detail"] == "Job not found"
+
+
+def test_result_returns_conflict_before_job_completion(client: TestClient) -> None:
+    job_id = "queued-job"
+    api_module.JOBS[job_id] = {
+        "job_id": job_id,
+        "status": api_module.JobStatus.QUEUED.value,
+        "result": None,
+        "error": None,
+    }
+
+    res = client.get(f"/v1/transcriptions/{job_id}/result")
+
+    assert res.status_code == 409
+    assert res.json()["detail"] == "Result not ready (status: queued)"
+
+
+def test_failed_job_status_and_error(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    def fail_transcription(*args, **kwargs):
+        raise ValueError("Audio decoding failed")
+
+    monkeypatch.setattr(api_module.pipeline, "transcribe", fail_transcription)
+    submit_res = client.post(
+        "/v1/transcriptions",
+        files={"file": ("broken.mp3", b"not-valid-audio", "audio/mpeg")},
+    )
+    job_id = submit_res.json()["job_id"]
+
+    for _ in range(20):
+        status_res = client.get(f"/v1/transcriptions/{job_id}")
+        if status_res.json()["status"] == api_module.JobStatus.FAILED.value:
+            break
+        time.sleep(0.05)
+
+    assert status_res.status_code == 200
+    assert status_res.json()["status"] == "failed"
+    assert status_res.json()["error"] == "Audio decoding failed"
+
+    result_res = client.get(f"/v1/transcriptions/{job_id}/result")
+    assert result_res.status_code == 409
+    assert result_res.json()["detail"] == "Result not ready (status: failed)"
+
+
+def test_submit_passes_language_to_pipeline(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    captured: dict[str, object] = {}
+
+    def transcribe_with_language(file_path: Path, language: str | None = None):
+        captured["language"] = language
+        return {
+            "file_name": file_path.name,
+            "language": language,
+            "duration_seconds": 1.0,
+            "segments": [],
+            "full_text": "",
+        }
+
+    monkeypatch.setattr(api_module.pipeline, "transcribe", transcribe_with_language)
+    submit_res = client.post(
+        "/v1/transcriptions?language=es",
+        files={"file": ("spanish.wav", b"fake-audio", "audio/wav")},
+    )
+    job_id = submit_res.json()["job_id"]
+
+    for _ in range(20):
+        status_res = client.get(f"/v1/transcriptions/{job_id}")
+        if status_res.json()["status"] == api_module.JobStatus.COMPLETED.value:
+            break
+        time.sleep(0.05)
+
+    assert captured["language"] == "es"

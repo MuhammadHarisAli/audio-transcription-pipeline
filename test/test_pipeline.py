@@ -71,6 +71,19 @@ def test_validate_input_unsupported_extension(tmp_path: Path, monkeypatch: pytes
         inst.validate_input(bad_file)
 
 
+@pytest.mark.parametrize("extension", [".wav", ".MP3", ".m4a", ".ogg", ".flac", ".mp4", ".webm"])
+def test_validate_input_supported_extensions(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    extension: str,
+) -> None:
+    monkeypatch.setattr(pipeline_module, "WhisperModel", DummyWhisperModel)
+    audio_file = tmp_path / f"recording{extension}"
+    audio_file.write_bytes(b"audio")
+
+    AudioTranscriptionPipeline().validate_input(audio_file)
+
+
 def test_transcribe_offsets_and_deduplication(tmp_path: Path, fake_pipeline: AudioTranscriptionPipeline) -> None:
     audio_file = tmp_path / "sample.mp3"
     audio_file.write_bytes(b"fake-mp3-bytes")
@@ -110,6 +123,36 @@ def test_normalize_to_wav_raises_on_ffmpeg_failure(tmp_path: Path, monkeypatch: 
 
     with pytest.raises(ValueError, match="FFmpeg decode failed"):
         inst.normalize_to_wav(tmp_path / "corrupt.mp3", tmp_path / "out.wav")
+
+
+def test_get_duration_seconds(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setattr(pipeline_module, "WhisperModel", DummyWhisperModel)
+    monkeypatch.setattr(subprocess, "check_output", lambda *args, **kwargs: "125.75\n")
+    inst = AudioTranscriptionPipeline()
+
+    assert inst.get_duration_seconds(tmp_path / "normalized.wav") == 125.75
+
+
+def test_extract_chunk_raises_on_ffmpeg_failure(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setattr(pipeline_module, "WhisperModel", DummyWhisperModel)
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda *args, **kwargs: SimpleNamespace(returncode=1, stderr="Could not seek"),
+    )
+    inst = AudioTranscriptionPipeline()
+
+    with pytest.raises(RuntimeError, match="FFmpeg chunking failed"):
+        inst.extract_chunk(tmp_path / "input.wav", 10.0, 5.0, tmp_path / "chunk.wav")
+
+
+def test_mock_output_uses_requested_file_name() -> None:
+    result = mock_transcription_output("customer-call.m4a")
+
+    assert result["file_name"] == "customer-call.m4a"
+    assert result["language"] == "en"
+    assert len(result["segments"]) == 3
+    assert result["full_text"].startswith("Welcome everyone")
 
 
 def test_cli_mock_flag(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
